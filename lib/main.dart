@@ -150,11 +150,13 @@ class _HomePageState extends State<HomePage> {
     try {
       final snap = await fetchSnap();
       if (snap == null) {
-        if (mounted) setState(() => _msg = '抓取失败：数据源暂不可用，请稍后重试');
+        if (mounted) setState(() => _msg = '抓取失败：所有行情域名均不可用，请检查手机网络后重试');
       } else {
         saveSnap(snap);
         if (mounted) {
-          setState(() => _msg = '${snap.node} 抓取完成：符合条件 ${snap.stocks.length} 只（扫描 ${snap.totalScanned} 只）');
+          setState(() => _msg = snap.stocks.isEmpty
+              ? '${snap.node} 抓取完成：扫描 ${snap.totalScanned} 只，当前最高量比 ${snap.maxRatio.toStringAsFixed(1)}（非监控时段无符合条件是正常的）'
+              : '${snap.node} 抓取完成：符合条件 ${snap.stocks.length} 只（扫描 ${snap.totalScanned} 只）');
         }
       }
     } catch (e) {
@@ -182,19 +184,33 @@ class _HomePageState extends State<HomePage> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('符合条件 ${snap.stocks.length} 只 · 扫描 ${snap.totalScanned} 只',
+                Text('符合条件 ${snap.stocks.length} 只 · 扫描 ${snap.totalScanned} 只 · 最高量比 ${snap.maxRatio.toStringAsFixed(1)}',
                     style: const TextStyle(fontSize: 13, color: Colors.black54)),
                 const SizedBox(height: 8),
                 Text('筛选条件：量比 ≥ 20，涨幅 ≤ 3%（含下跌）',
                     style: const TextStyle(fontSize: 12, color: Colors.black54)),
                 const SizedBox(height: 12),
                 if (snap.stocks.isEmpty)
-                  const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 20),
-                    child: Center(child: Text('本节点无符合条件的股票')),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    child: Center(
+                      child: Text(
+                        '本节点无符合条件股票\n当前全市场最高量比 ${snap.maxRatio.toStringAsFixed(1)}，'
+                        '量比≥20 通常只在开盘半小时出现',
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(fontSize: 12, color: Colors.black54),
+                      ),
+                    ),
                   )
                 else
                   ...snap.stocks.map((s) => _stockRow(s)).toList(),
+                if (snap.topStocks.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  const Text('全市场量比 Top5（参考）',
+                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                  const SizedBox(height: 4),
+                  ...snap.topStocks.map((s) => _stockRow(s)).toList(),
+                ],
               ],
             ),
           ),
@@ -347,14 +363,14 @@ class _HomePageState extends State<HomePage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('$_today ${latest != null ? latest.node + ' 节点' : '暂无数据'}',
+            Text('$_today ${latest != null ? latest.node + ' 节点' : '暂无数据'} · ${currentNode() == null ? '当前非监控时段' : '监控中'}',
                 style: const TextStyle(fontSize: 13, color: Color(0xDDFFFFFF))),
             const SizedBox(height: 8),
             Row(
               children: [
                 _summaryCell('$count', '符合条件'),
                 _summaryCell('${latest?.totalScanned ?? 0}', '扫描股票'),
-                _summaryCell('${kNodes.length}', '监控节点'),
+                _summaryCell(latest == null ? '—' : latest.maxRatio.toStringAsFixed(1), '最高量比'),
               ],
             ),
           ],
@@ -394,7 +410,8 @@ class _HomePageState extends State<HomePage> {
             leading: SizedBox(width: 48, child: Text(node, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600))),
             title: Text('符合条件 ${s.stocks.length} 只', style: const TextStyle(fontSize: 13)),
             subtitle: s.stocks.isEmpty
-                ? null
+                ? Text('最高量比 ${s.maxRatio.toStringAsFixed(1)}',
+                    style: const TextStyle(fontSize: 11, color: Colors.grey))
                 : Text('量比最高：${s.stocks.first.name} ${s.stocks.first.ratio.toStringAsFixed(1)}',
                     style: const TextStyle(fontSize: 11, color: Colors.grey)),
             trailing: const Icon(Icons.chevron_right, size: 18, color: Colors.grey),

@@ -41,6 +41,8 @@ class Snap {
   final String date;
   final String node;
   final List<Stock> stocks;
+  final List<Stock> topStocks; // 全市场量比最高前5只（无论是否符合条件，供参考）
+  final double maxRatio; // 本次扫描到的最高量比
   final int totalScanned; // 本节点扫描股票数
   final int ts;
 
@@ -48,14 +50,18 @@ class Snap {
     required this.date,
     required this.node,
     required this.stocks,
+    List<Stock>? topStocks,
+    this.maxRatio = 0,
     required this.totalScanned,
     required this.ts,
-  });
+  }) : topStocks = topStocks ?? const <Stock>[];
 
   Map<String, dynamic> toJson() => {
         'date': date,
         'node': node,
         'stocks': stocks.map((s) => s.toJson()).toList(),
+        'topStocks': topStocks.map((s) => s.toJson()).toList(),
+        'maxRatio': maxRatio,
         'totalScanned': totalScanned,
         'ts': ts,
       };
@@ -66,6 +72,10 @@ class Snap {
         stocks: ((j['stocks'] as List?) ?? [])
             .map((s) => Stock.fromJson(s as Map<String, dynamic>))
             .toList(),
+        topStocks: ((j['topStocks'] as List?) ?? [])
+            .map((s) => Stock.fromJson(s as Map<String, dynamic>))
+            .toList(),
+        maxRatio: (j['maxRatio'] as num?)?.toDouble() ?? 0,
         totalScanned: (j['totalScanned'] as num?)?.toInt() ?? 0,
         ts: (j['ts'] as num?)?.toInt() ?? 0,
       );
@@ -77,16 +87,18 @@ const List<String> kNodes = [
   '13:00', '13:05', '13:10', '13:15', '13:20', '13:25', '13:30',
 ];
 
-/// 东财行情接口域名（多域名回退，任一可用即可）
+/// 东财行情接口域名（多域名回退）
+/// push2delay 在当前网络环境实测可用，放首位；其余作为兜底
 const List<String> kHosts = [
+  'push2delay.eastmoney.com',
   'push2.eastmoney.com',
   '82.push2.eastmoney.com',
-  'push2delay.eastmoney.com',
+  'push2delay.eastmoney.com', // 瞬时波动时再试一次
 ];
 
 const String _kUt = 'fa5fd1943c7b386f172d6893dbfba10b';
 const String _kFields = 'f2,f3,f10,f12,f14';
-//沪深主板/创业板/科创板/北交所
+// 沪深主板/创业板/科创板/北交所
 const String _kFs = 'm:0+t:6,m:0+t:80,m:1+t:2,m:1+t:23,m:0+t:81+s:2048';
 
 int _nodeSec(String node) {
@@ -125,27 +137,35 @@ String? currentNode() {
 }
 
 /// 抓取一页行情数据（按量比降序）
+/// 使用 Uri.https + queryParameters，避免 fs 中的 + 号被当作空格
 Future<Map<String, dynamic>?> _fetchPage(
   String host,
   int pn,
   int pz,
 ) async {
-  final uri = Uri.parse(
-    'https://$host/api/qt/clist/get'
-    '?pn=$pn&pz=$pz&po=1&np=1&fltt=2&invt=2'
-    '&fid=f10&fs=$_kFs&fields=$_kFields&ut=$_kUt',
-  );
+  final uri = Uri.https(host, '/api/qt/clist/get', <String, String>{
+    'pn': '$pn',
+    'pz': '$pz',
+    'po': '1',
+    'np': '1',
+    'fltt': '2',
+    'invt': '2',
+    'fid': 'f10',
+    'fs': _kFs,
+    'fields': _kFields,
+    'ut': _kUt,
+  });
   try {
-    final resp = await http.get(uri, headers: {
+    final resp = await http.get(uri, headers: <String, String>{
       'User-Agent': 'Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36',
       'Referer': 'https://quote.eastmoney.com/',
       'Accept': '*/*',
-    }).timeout(const Duration(seconds: 15));
+    }).timeout(const Duration(seconds: 10));
     if (resp.statusCode != 200) return null;
     final data = jsonDecode(resp.body) as Map<String, dynamic>;
     if (data['rc'] != 0) return null;
     return data['data'] as Map<String, dynamic>?;
-  } catch (e) {
+  } catch (_) {
     return null;
   }
 }
@@ -175,11 +195,12 @@ Future<Snap?> fetchSnap() async {
       break;
     }
   }
-  if (data == null) return null;
+  if (data == null || usedHost == null) return null;
 
-  final total = (data['total'] as num?)?.toInt() ?? 0;
   final diff = (data['diff'] as List?) ?? [];
   final List<Stock> hits = [];
+  final List<Stock> top = [];
+  double maxRatio = 0;
   int scanned = 0;
   bool belowThreshold = false;
 
@@ -199,20 +220,21 @@ Future<Snap?> fetchSnap() async {
       final price = _num(m['f2']);
       scanned++;
       if (ratio == null || change == null || price == null) continue;
+      if (ratio > maxRatio) maxRatio = ratio;
+      final stock = Stock(
+        code: (m['f12'] ?? '').toString(),
+        name: (m['f14'] ?? '').toString(),
+        price: price,
+        change: change,
+        ratio: ratio,
+      );
+      if (top.length < 5) top.add(stock);
       if (ratio < 20) {
         belowThreshold = true;
         continue;
       }
       // 量比 >= 20，涨幅 <= 3%（包含下跌股）
-      if (change <= 3.0) {
-        hits.add(Stock(
-          code: (m['f12'] ?? '').toString(),
-          name: (m['f14'] ?? '').toString(),
-          price: price,
-          change: change,
-          ratio: ratio,
-        ));
-      }
+      if (change <= 3.0) hits.add(stock);
     }
     if (belowThreshold || pn >= 20) break; // 最多 20 页（2000 只）
     pn++;
@@ -220,10 +242,13 @@ Future<Snap?> fetchSnap() async {
 
   // 按量比降序排列
   hits.sort((a, b) => b.ratio.compareTo(a.ratio));
+  top.sort((a, b) => b.ratio.compareTo(a.ratio));
   return Snap(
     date: date,
     node: node,
     stocks: hits,
+    topStocks: top.take(5).toList(),
+    maxRatio: maxRatio,
     totalScanned: scanned,
     ts: DateTime.now().millisecondsSinceEpoch,
   );

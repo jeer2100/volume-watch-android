@@ -4,6 +4,7 @@ import 'dart:convert';
 
 /// 量比选股数据层
 /// 筛选：全市场 量比 >= 20 且 涨幅 <= 3%
+/// 扫描：固定扫描全市场所有个股（按接口 total 翻完每一页）
 /// 节点：9:30-10:00 与 13:00-13:30，每 5 分钟一个节点（共 14 个）
 class Stock {
   final String code;
@@ -43,7 +44,7 @@ class Snap {
   final List<Stock> stocks;
   final List<Stock> topStocks; // 全市场量比最高前5只（无论是否符合条件，供参考）
   final double maxRatio; // 本次扫描到的最高量比
-  final int totalScanned; // 本节点扫描股票数
+  final int totalScanned; // 本节点实际扫描股票数
   final int ts;
 
   Snap({
@@ -101,6 +102,10 @@ const String _kFields = 'f2,f3,f10,f12,f14';
 // 沪深主板/创业板/科创板/北交所
 const String _kFs = 'm:0+t:6,m:0+t:80,m:1+t:2,m:1+t:23,m:0+t:81+s:2048';
 
+/// 每页条数与页数安全阀（全市场约 5900 只 → 约 60 页）
+const int kPageSize = 100;
+const int kMaxPages = 100;
+
 int _nodeSec(String node) {
   final p = node.split(':');
   return int.parse(p[0]) * 3600 + int.parse(p[1]) * 60;
@@ -136,13 +141,14 @@ String? currentNode() {
   return null;
 }
 
-/// 抓取一页行情数据（按量比降序）
+/// 抓取一页行情数据
 /// 使用 Uri.https + queryParameters，避免 fs 中的 + 号被当作空格
 Future<Map<String, dynamic>?> _fetchPage(
   String host,
   int pn,
-  int pz,
-) async {
+  int pz, {
+  Duration timeout = const Duration(seconds: 10),
+}) async {
   final uri = Uri.https(host, '/api/qt/clist/get', <String, String>{
     'pn': '$pn',
     'pz': '$pz',
@@ -160,7 +166,7 @@ Future<Map<String, dynamic>?> _fetchPage(
       'User-Agent': 'Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36',
       'Referer': 'https://quote.eastmoney.com/',
       'Accept': '*/*',
-    }).timeout(const Duration(seconds: 10));
+    }).timeout(timeout);
     if (resp.statusCode != 200) return null;
     final data = jsonDecode(resp.body) as Map<String, dynamic>;
     if (data['rc'] != 0) return null;
@@ -168,6 +174,27 @@ Future<Map<String, dynamic>?> _fetchPage(
   } catch (_) {
     return null;
   }
+}
+
+/// 抓取指定页，依次尝试所有域名（优先上次成功的域名）
+Future<Map<String, dynamic>?> _fetchPageAny(
+  int pn, {
+  String? preferredHost,
+}) async {
+  final hosts = <String>[
+    if (preferredHost != null) preferredHost,
+    ...kHosts.where((h) => h != preferredHost),
+  ];
+  for (final host in hosts) {
+    final data = await _fetchPage(
+      host,
+      pn,
+      kPageSize,
+      timeout: const Duration(seconds: 6),
+    );
+    if (data != null) return data;
+  }
+  return null;
 }
 
 double? _num(dynamic v) {
@@ -178,41 +205,33 @@ double? _num(dynamic v) {
   return double.tryParse(s);
 }
 
-/// 抓取全市场并按条件筛选
+/// 固定扫描全市场并按条件筛选
 /// 条件：量比 >= 20 且 涨幅 <= 3%
-/// 策略：按量比降序拉取，量比越高越靠前，拉到量比 < 20 即可停止
+/// 策略：按接口 total 翻完所有页，不再因为量比跌破阈值而提前停止
+/// 输出：符合条件的个股按量比从大到小排序
 Future<Snap?> fetchSnap() async {
   final now = beijingNow();
   final date = now['date'] as String;
   final node = currentNode() ?? _nearestNode();
 
-  Map<String, dynamic>? data;
-  String? usedHost;
-  for (final host in kHosts) {
-    data = await _fetchPage(host, 1, 100);
-    if (data != null) {
-      usedHost = host;
-      break;
-    }
-  }
-  if (data == null || usedHost == null) return null;
+  final first = await _fetchPageAny(1);
+  if (first == null) return null;
 
-  final diff = (data['diff'] as List?) ?? [];
+  final totalNum = _num(first['total'])?.toInt() ?? 0;
+  final pages = totalNum > 0
+      ? ((totalNum + kPageSize - 1) ~/ kPageSize).clamp(1, kMaxPages)
+      : 1;
+
   final List<Stock> hits = [];
   final List<Stock> top = [];
   double maxRatio = 0;
   int scanned = 0;
-  bool belowThreshold = false;
 
-  // 第一页已按量比降序，继续翻页直到量比跌破 20
-  int pn = 1;
-  while (true) {
-    if (pn > 1) {
-      data = await _fetchPage(usedHost!, pn, 100);
-      if (data == null) break;
-    }
-    final page = (data!['diff'] as List?) ?? [];
-    if (page.isEmpty) break;
+  for (var pn = 1; pn <= pages; pn++) {
+    final data = pn == 1 ? first : await _fetchPageAny(pn);
+    if (data == null) continue; // 该页所有域名都失败，跳过继续下一页
+
+    final page = (data['diff'] as List?) ?? [];
     for (final item in page) {
       final m = item as Map<String, dynamic>;
       final ratio = _num(m['f10']);
@@ -229,18 +248,16 @@ Future<Snap?> fetchSnap() async {
         ratio: ratio,
       );
       if (top.length < 5) top.add(stock);
-      if (ratio < 20) {
-        belowThreshold = true;
-        continue;
-      }
       // 量比 >= 20，涨幅 <= 3%（包含下跌股）
-      if (change <= 3.0) hits.add(stock);
+      if (ratio >= 20 && change <= 3.0) hits.add(stock);
     }
-    if (belowThreshold || pn >= 20) break; // 最多 20 页（2000 只）
-    pn++;
+    // 轻微限速，避免连续请求被接口限流
+    if (pn < pages) {
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+    }
   }
 
-  // 按量比降序排列
+  // 按量比从大到小排序
   hits.sort((a, b) => b.ratio.compareTo(a.ratio));
   top.sort((a, b) => b.ratio.compareTo(a.ratio));
   return Snap(

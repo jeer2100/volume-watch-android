@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'services/quote.dart';
@@ -77,7 +78,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _init() async {
-    await FlutterForegroundTask.init(
+    FlutterForegroundTask.init(
       androidNotificationOptions: AndroidNotificationOptions(
         channelId: 'volume_watch',
         channelName: '量比盯盘服务',
@@ -117,21 +118,28 @@ class _HomePageState extends State<HomePage> {
       await FlutterForegroundTask.stopService();
       if (mounted) setState(() => _serviceOn = false);
     } else {
-      final granted = await FlutterForegroundTask.isNotificationPermissionGranted;
-      if (!granted) {
+      final NotificationPermission permission =
+          await FlutterForegroundTask.checkNotificationPermission();
+      if (permission != NotificationPermission.granted) {
         await FlutterForegroundTask.requestNotificationPermission();
       }
-      final result = await FlutterForegroundTask.startService(
-        serviceTypes: const <ForegroundServiceTypes>[
-          ForegroundServiceTypes.dataSync,
-        ],
-        serviceId: 257,
-        notificationTitle: '量比盯盘助理运行中',
-        notificationText: '每5分钟扫描量比≥20个股',
-        callback: startCallback,
-      );
-      if (result is ServiceNotificationResult) {
+      if (Platform.isAndroid &&
+          !await FlutterForegroundTask.isIgnoringBatteryOptimizations) {
+        await FlutterForegroundTask.requestIgnoreBatteryOptimization();
+      }
+      try {
+        await FlutterForegroundTask.startService(
+          serviceTypes: const <ForegroundServiceTypes>[
+            ForegroundServiceTypes.dataSync,
+          ],
+          serviceId: 257,
+          notificationTitle: '量比盯盘助理运行中',
+          notificationText: '每5分钟扫描量比≥20个股',
+          callback: startCallback,
+        );
         if (mounted) setState(() => _serviceOn = true);
+      } catch (e) {
+        if (mounted) setState(() => _msg = '后台服务启动失败: $e');
       }
     }
   }

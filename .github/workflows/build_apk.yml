@@ -1,0 +1,63 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Generate Android project shell
+        run: flutter create --org com.example --project-name volume_watch --platforms=android app
+
+      - name: Copy sources into generated project
+        run: |
+          cp -r lib/. app/lib/
+          cp pubspec.yaml app/pubspec.yaml
+          cp android/app/src/main/AndroidManifest.xml app/android/app/src/main/AndroidManifest.xml
+
+      - name: Fetch packages
+        working-directory: app
+        run: flutter pub get
+
+      - name: Build release APK
+        working-directory: app
+        run: flutter build apk --release
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: volume-watch-apk
+          path: app/build/app/outputs/flutter-apk/*.apk
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: 量比盯盘助理 v1.0.${{ github.run_number }}
+          body: |
+            - 全市场扫描量比≥20且涨幅≤3%的个股
+            - 早盘/午盘各半小时，每5分钟一个节点
+            - 常驻通知显示服务状态，无需谷歌服务
+          files: app/build/app/outputs/flutter-apk/*.apk

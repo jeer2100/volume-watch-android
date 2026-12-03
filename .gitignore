@@ -1,0 +1,7 @@
+.dart_tool/
+build/
+*.apk
+*.log
+*.txt
+!README.md
+.DS_Store

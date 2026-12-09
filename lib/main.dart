@@ -187,8 +187,11 @@ class _HomePageState extends State<HomePage> {
                 Text('符合条件 ${snap.stocks.length} 只 · 扫描 ${snap.totalScanned} 只 · 最高量比 ${snap.maxRatio.toStringAsFixed(1)}',
                     style: const TextStyle(fontSize: 13, color: Colors.black54)),
                 const SizedBox(height: 8),
-                Text('筛选条件：量比 ≥ 20，涨幅 ≤ 3%（含下跌）',
+                Text('筛选条件：量比≥20，涨幅>0（排除下跌），虚拟量≥前5日最大单日量的2倍',
                     style: const TextStyle(fontSize: 12, color: Colors.black54)),
+                const SizedBox(height: 4),
+                Text('虚拟量＝当前成交量÷已交易${snap.tradedMinutes}分钟×240；放量倍数＝虚拟量÷前5日最大单日量',
+                    style: const TextStyle(fontSize: 11, color: Colors.black45)),
                 const SizedBox(height: 12),
                 if (snap.stocks.isEmpty)
                   Padding(
@@ -255,10 +258,17 @@ class _HomePageState extends State<HomePage> {
           ),
           const SizedBox(width: 12),
           SizedBox(
-            width: 60,
-            child: Text('量比 ${s.ratio.toStringAsFixed(1)}',
-                textAlign: TextAlign.right,
-                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFFD32F2F))),
+            width: 66,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Text('量比 ${s.ratio.toStringAsFixed(1)}',
+                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFFD32F2F))),
+                if (s.volMultiple > 0)
+                  Text('放量 ${s.volMultiple.toStringAsFixed(1)}倍',
+                      style: const TextStyle(fontSize: 10, color: Color(0xFFD32F2F))),
+              ],
+            ),
           ),
         ],
       ),
@@ -326,7 +336,7 @@ class _HomePageState extends State<HomePage> {
               ],
             ),
             const SizedBox(height: 6),
-            const Text('筛选：量比 ≥ 20 且 涨幅 ≤ 3% · 每 5 分钟一个节点',
+            const Text('筛选：量比≥20、涨幅>0、虚拟量≥前5日最大量的2倍 · 每5分钟一个节点',
                 style: const TextStyle(fontSize: 12, color: Colors.black54)),
             const SizedBox(height: 12),
             Row(

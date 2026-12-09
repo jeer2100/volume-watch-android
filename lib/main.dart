@@ -187,7 +187,7 @@ class _HomePageState extends State<HomePage> {
                 Text('符合条件 ${snap.stocks.length} 只 · 扫描 ${snap.totalScanned} 只 · 最高量比 ${snap.maxRatio.toStringAsFixed(1)}',
                     style: const TextStyle(fontSize: 13, color: Colors.black54)),
                 const SizedBox(height: 8),
-                Text('筛选条件：量比≥20，涨幅>0（排除下跌），虚拟量≥前5日最大单日量的2倍',
+                Text('筛选条件：量比≥20，0<涨幅≤5%（排除下跌与暴涨），虚拟量≥前5日最大单日量的2倍',
                     style: const TextStyle(fontSize: 12, color: Colors.black54)),
                 const SizedBox(height: 4),
                 Text('虚拟量＝当前成交量÷已交易${snap.tradedMinutes}分钟×240；放量倍数＝虚拟量÷前5日最大单日量',
@@ -336,7 +336,7 @@ class _HomePageState extends State<HomePage> {
               ],
             ),
             const SizedBox(height: 6),
-            const Text('筛选：量比≥20、涨幅>0、虚拟量≥前5日最大量的2倍 · 每5分钟一个节点',
+            const Text('筛选：量比≥20、0<涨幅≤5%、虚拟量≥前5日最大量的2倍 · 每5分钟一个节点',
                 style: const TextStyle(fontSize: 12, color: Colors.black54)),
             const SizedBox(height: 12),
             Row(

@@ -4,7 +4,7 @@ import 'package:http/http.dart' as http;
 import 'dart:convert';
 
 /// 量比选股数据层（v1.0.7 升级）
-/// 筛选：全市场 量比 >= 20 且 涨幅 > 0（排除下跌/平盘）
+/// 筛选：全市场 量比 >= 20 且 0 < 涨幅 <= 5%（排除下跌/平盘，排除涨幅>5%）
 ///      且 虚拟成交量 >= 前5个交易日中最大单日成交量的 2 倍
 /// 虚拟成交量 = 当前累计成交量 ÷ 已交易分钟数 × 240（全天交易分钟）
 /// 扫描：固定扫描全市场所有个股（按接口 total 翻完每一页）
@@ -139,6 +139,7 @@ const int kMaxPages = 100;
 
 /// 筛选阈值
 const double kMinRatio = 20.0; // 量比下限
+const double kMaxChange = 5.0; // 涨幅上限（%）：排除涨幅>5%
 const double kVolMultiple = 2.0; // 虚拟量需 ≥ 前5日最大量 × 2
 const int kFullDayMinutes = 240; // A股全天交易分钟数
 
@@ -341,7 +342,7 @@ Future<Stock?> _checkVolume(Stock s, String today, int mins) async {
 }
 
 /// 固定扫描全市场并按条件筛选
-/// 条件：量比 >= 20 且 涨幅 > 0 且 虚拟量 >= 前5日最大单日量 × 2
+/// 条件：量比 >= 20 且 0 < 涨幅 <= 5% 且 虚拟量 >= 前5日最大单日量 × 2
 /// 策略：按接口 total 翻完所有页，对初筛候选股再做放量判断
 /// 输出：符合条件的个股按放量倍数从大到小排序
 Future<Snap?> fetchSnap() async {
@@ -389,8 +390,8 @@ Future<Snap?> fetchSnap() async {
         volume: volume ?? 0,
       );
       if (top.length < 5) top.add(stock);
-      // 初筛：量比 >= 20 且 涨幅 > 0（排除下跌与平盘）
-      if (ratio >= kMinRatio && change > 0 && volume != null && volume > 0) {
+      // 初筛：量比 >= 20 且 0 < 涨幅 <= 5%（排除下跌/平盘与涨幅>5%）
+      if (ratio >= kMinRatio && change > 0 && change <= kMaxChange && volume != null && volume > 0) {
         candidates.add(stock);
       }
     }
